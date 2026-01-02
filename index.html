@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html ng-app="pivotApp">
+<head>
+    <meta charset="UTF-8">
+    <title>Enterprise Pivot Pro - 5M Production Build</title>
+    <script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --primary: #2563eb; --dark: #0f172a; --border: #e2e8f0; --bg: #f8fafc; --accent: #10b981; }
+        body { font-family: 'Inter', -apple-system, system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--dark); font-size: 12px; overflow: hidden; }
+        .app-shell { display: flex; height: 100vh; width: 100vw; }
+        .main-view { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 15px; position: relative; }
+        .nav-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 10px; background: white; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+        .view-switcher { display: flex; background: #f1f5f9; padding: 3px; border-radius: 6px; }
+        .view-tab { padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: 600; background: transparent; color: #64748b; }
+        .view-tab.active { background: white; color: var(--primary); box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .search-wrapper { flex: 1; }
+        .search-wrapper input { width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; outline: none; }
+        .page-input { width: 50px; padding: 4px; border: 1px solid var(--border); border-radius: 4px; text-align: center; font-weight: bold; }
+        .table-container { background: white; border: 1px solid var(--border); border-radius: 8px 8px 0 0; flex: 1; overflow: auto; position: relative; display: flex; flex-direction: column; }
+        table { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: auto; }
+        th, td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 8px 12px; white-space: nowrap; }
+        thead th { background: #f8fafc; position: sticky; top: 0; z-index: 20; color: #475569; font-weight: 700; text-align: center; font-size: 11px; border-bottom: 2px solid var(--border); }
+        .filter-popup { position: fixed; z-index: 3000; background: white; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); width: 220px; padding: 12px; }
+        .filter-list { max-height: 250px; overflow-y: auto; margin: 10px 0; border: 1px solid #f1f5f9; padding: 5px; }
+        .sortable { cursor: pointer; user-select: none; }
+        .sort-indicator { font-size: 10px; margin-left: 4px; color: var(--primary); }
+        .filter-icon { cursor: pointer; margin-left: 6px; color: #94a3b8; font-size: 10px; border: 1px solid #e2e8f0; padding: 1px 3px; border-radius: 3px; font-weight: bold; font-style: normal; }
+        .val-cell { text-align: right; font-variant-numeric: tabular-nums; position: relative; z-index: 5; }
+        .bar-fill { position: absolute; left: 0; top: 4px; bottom: 4px; background: rgba(37, 99, 235, 0.1); z-index: -1; transition: width 0.3s; pointer-events: none; }
+        .gt-row { background: #f1f5f9 !important; font-weight: 800 !important; position: sticky; bottom: 0; z-index: 10; }
+        .toggle-icon { cursor: pointer; color: var(--primary); margin-right: 8px; display: inline-block; width: 10px; font-weight: bold; }
+        .sidebar { width: 340px; background: white; border-left: 1px solid var(--border); display: flex; flex-direction: column; transition: 0.3s; }
+        .sidebar.collapsed { width: 0; visibility: hidden; overflow: hidden; }
+        .quadrants { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 8px; padding: 12px; background: #f1f5f9; }
+        .drop-box { background: white; border: 1px solid #cbd5e1; border-radius: 6px; display: flex; flex-direction: column; }
+        .drop-box h4 { margin: 0; padding: 9px; font-size: 9px; text-align: center; background: #e2e8f0; color: #64748b; }
+        .pill { background: var(--primary); color: white; padding: 4px 8px; border-radius: 4px; font-size: 11px; margin: 3px; display: flex; justify-content: space-between; align-items: center; cursor: grab; }
+        .btn { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border); background: white; cursor: pointer; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+        .loading-overlay { position: fixed; inset: 0; background: rgba(255,255,255,0.85); z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; backdrop-filter: blur(2px); }
+        .spinner { border: 3px solid #f3f3f3; border-top: 3px solid var(--primary); border-radius: 50%; width: 35px; height: 35px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .chart-stage { flex: 1; background: white; padding: 30px; display: flex; justify-content: center; align-items: center; }
+    </style>
+</head>
+<body ng-controller="PivotController" ng-click="closeFilters()">
+
+    <div class="loading-overlay" ng-if="ui.isLoading">
+        <div class="spinner"></div>
+        <p style="margin-top:15px; font-weight:bold;">{{ui.loadingMsg}}</p>
+    </div>
+
+    <!-- FILTER WINDOW -->
+    <div class="filter-popup" ng-if="activeFilter" ng-style="filterPos" ng-click="$event.stopPropagation()">
+        <div style="font-weight:700; margin-bottom:10px; border-bottom: 1px solid #eee; padding-bottom: 5px;">Filter: {{activeFilter}}</div>
+        <div style="display:flex; gap:5px; margin-bottom:10px;">
+            <button class="btn" style="flex:1; padding:3px;" ng-click="setAllFilters(activeFilter, true)">All</button>
+            <button class="btn" style="flex:1; padding:3px;" ng-click="setAllFilters(activeFilter, false)">None</button>
+        </div>
+        <div class="filter-list">
+            <div ng-repeat="val in uniqueValues[activeFilter]" style="padding:4px 0; font-size:11px;">
+                <label style="cursor:pointer;"><input type="checkbox" ng-model="columnFilters[activeFilter][val]" ng-change="processData()"> {{val}}</label>
+            </div>
+        </div>
+        <button class="btn" style="width:100%; background:var(--primary); color:white; border:none;" ng-click="closeFilters()">Apply</button>
+    </div>
+
+    <div class="app-shell">
+        <main class="main-view">
+            <nav class="nav-bar">
+                <div class="view-switcher">
+                    <button class="view-tab" ng-class="{'active': ui.viewMode === 'pivot'}" ng-click="setViewMode('pivot')">Pivot Table</button>
+                    <button class="view-tab" ng-class="{'active': ui.viewMode === 'chart'}" ng-click="setViewMode('chart')">Chart View</button>
+                    <button class="view-tab" ng-class="{'active': ui.viewMode === 'raw'}" ng-click="setViewMode('raw')">Raw Data</button>
+                </div>
+                <div class="search-wrapper">
+                    <input type="text" placeholder="Search 5M rows..." ng-model="ui.search" ng-change="processData()" ng-model-options="{debounce: 400}">
+                </div>
+                <div ng-if="ui.viewMode === 'chart'">
+                    <select ng-model="ui.chartType" ng-change="updateChart()" class="btn">
+                        <option value="bar">📊 Column</option><option value="horizontalBar">📉 Bar</option><option value="line">📈 Line</option><option value="pie">🍕 Pie</option>
+                    </select>
+                </div>
+                <button class="btn" ng-click="triggerUpload('csv')">📂 Load CSV</button>
+                <button class="btn" ng-click="triggerUpload('json')">📂 Load JSON</button>
+                <button class="btn" ng-click="exportCSV()">📤 Export</button>
+                <button class="btn" ng-click="ui.showBars = !ui.showBars">📊 Bars</button>
+                <button class="btn" ng-click="ui.showPanel = !ui.showPanel">⚙️ Config</button>
+                <button class="btn" style="background:var(--accent); color:white; border:none;" ng-click="generateBigData()">⚡ Demo 5M</button>
+            </nav>
+
+            <div class="table-container">
+                <!-- PIVOT TABLE -->
+                <table ng-if="ui.viewMode === 'pivot' && pivot.ready">
+                    <thead>
+                        <!-- TIER 1: Master Anchors + Category Hierarchies -->
+                        <tr ng-repeat="hRow in pivot.headers">
+                            <th ng-if="$first" rowspan="{{pivot.headers.length}}" colspan="{{config.rows.length || 1}}">Dimension Axis</th>
+                            <th ng-repeat="h in hRow" colspan="{{h.span}}">
+                                <div style="color: #94a3b8; font-size: 9px; text-transform: uppercase;">{{h.field}}</div>
+                                {{h.label}} <span class="filter-icon" ng-click="openFilter($event, h.field)">Y</span>
+                            </th>
+                            <th ng-if="$first" rowspan="{{pivot.headers.length}}" colspan="{{config.vals.length}}">Grand Total</th>
+                        </tr>
+                        <!-- TIER 2: Aligned Row Labels and Metric Names -->
+                        <tr>
+                            <th ng-repeat="r in config.rows" class="sortable">
+                                {{r}} <span class="filter-icon" ng-click="openFilter($event, r)">Y</span>
+                                <span class="sort-indicator" ng-click="sortByPivot('dim', $index)">{{pivotSort.type==='dim'&&pivotSort.idx===$index?(pivotSort.rev?'▴':'▾'):''}}</span>
+                            </th>
+                            <th ng-if="!config.rows.length">Summary</th>
+                            <!-- Metrics starting perfectly below categories -->
+                            <th ng-repeat="sub in pivot.subHeaders track by $index" class="sortable" ng-click="sortByPivot('val', $index)">
+                                {{sub}} <span class="sort-indicator" ng-if="pivotSort.type==='val' && pivotSort.idx===$index">{{pivotSort.rev?'▴':'▾'}}</span>
+                            </th>
+                            <!-- Metrics for the Grand Total column -->
+                            <th ng-repeat="v in config.vals" class="sortable" ng-click="sortByPivot('tot', $index)">
+                                {{v.op}}
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr ng-repeat="row in pagedRows track by $index">
+                            <td ng-repeat="lbl in row.displayHeaders track by $index" class="lvl-{{$index}}" ng-if="lbl !== null">
+                                <span class="toggle-icon" ng-if="$index < config.rows.length - 1 && lbl !== ''" ng-click="toggleExpand(row)">{{ row.expanded ? '▼' : '▶' }}</span>
+                                {{lbl}}
+                            </td>
+                            <td ng-if="!config.rows.length">Total Summary</td>
+                            <td ng-repeat="v in row.values track by $index" class="val-cell">
+                                <div class="bar-fill" ng-if="ui.showBars" ng-style="{'width': getBarWidth(v, $index)}"></div>
+                                {{v | number: 2}}
+                            </td>
+                            <td ng-repeat="t in row.totals track by $index" class="val-cell lvl-0">{{t | number: 2}}</td>
+                        </tr>
+                    </tbody>
+                    <tfoot>
+                        <tr class="gt-row" ng-if="pivot.grandTotal">
+                            <td colspan="{{config.rows.length || 1}}">GRAND TOTAL</td>
+                            <td ng-repeat="gv in pivot.grandTotal.values track by $index" class="val-cell">{{gv | number: 2}}</td>
+                            <td ng-repeat="gt in pivot.grandTotal.totals track by $index" class="val-cell">{{gt | number: 2}}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                <div class="chart-stage" ng-show="ui.viewMode === 'chart'"><canvas id="mainCanvas"></canvas></div>
+
+                <table ng-if="ui.viewMode === 'raw'">
+                    <thead>
+                        <tr><th ng-repeat="f in allFields" class="sortable">{{f}} <span class="filter-icon" ng-click="openFilter($event, f)">Y</span><span class="sort-indicator" ng-click="sortByRaw(f)">{{rawSort.field===f?(rawSort.rev?'▴':'▾'):''}}</span></th></tr>
+                    </thead>
+                    <tbody><tr ng-repeat="row in pagedRows"><td ng-repeat="f in allFields">{{row[f]}}</td></tr></tbody>
+                </table>
+            </div>
+
+            <!-- PAGINATION -->
+            <div class="nav-bar" style="margin-top:0; border-radius:0 0 8px 8px; justify-content: space-between; font-size: 11px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span>Visible: <b>{{totalItemsCount | number}}</b></span>
+                    <select class="page-size-select" ng-model="ui.pageSize" ng-change="processData()" ng-options="s for s in [25, 50, 100]" style="padding:2px;"></select>
+                </div>
+                <div>
+                    <button class="btn" ng-disabled="ui.page <= 1" ng-click="setPage(ui.page - 1)">Prev</button>
+                    <span>Page</span>
+                    <input type="number" class="page-input" ng-model="ui.page" ng-change="setPage(ui.page)" ng-model-options="{debounce: 600}">
+                    <span>of {{totalPages}}</span>
+                    <button class="btn" ng-disabled="ui.page >= totalPages" ng-click="setPage(ui.page + 1)">Next</button>
+                </div>
+            </div>
+        </main>
+
+        <aside class="sidebar" ng-class="{'collapsed': !ui.showPanel}">
+            <div style="padding:15px; border-bottom:1px solid var(--border); font-weight:700; background:#f8fafc;">Fields</div>
+            <div style="flex:0.4; overflow-y:auto; padding:10px;">
+                <div ng-repeat="f in allFields" class="pill" draggable-field="{{f}}">{{f}} <span>⠿</span></div>
+            </div>
+            <div class="quadrants">
+                <div class="drop-box" drop-target="cols"><h4>COLUMNS</h4><div style="padding:5px;"><div class="pill" ng-repeat="f in config.cols">{{f}} <i ng-click="removeField('cols', $index)">×</i></div></div></div>
+                <div class="drop-box" drop-target="rows"><h4>ROWS</h4><div style="padding:5px;"><div class="pill" ng-repeat="f in config.rows">{{f}} <i ng-click="removeField('rows', $index)">×</i></div></div></div>
+                <div class="drop-box" drop-target="vals">
+                    <h4>VALUES</h4>
+                    <div style="padding:5px;">
+                        <div class="pill" ng-repeat="f in config.vals" style="flex-direction:column; height:auto; align-items:flex-start;">
+                            <div style="display:flex; justify-content:space-between; width:100%;">{{f.field}} <i ng-click="removeField('vals', $index)">×</i></div>
+                            <select ng-model="f.op" ng-change="processData()" style="width:100%; font-size:9px; margin-top:4px; border:none;">
+                                <option value="Sum">Sum</option><option value="Average">Average</option><option value="Count">Count</option><option value="Distinct Count">Distinct</option><option value="Min">Min</option><option value="Max">Max</option><option value="Product">Product</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <input type="file" id="csvInput" style="display:none" accept=".csv" onchange="angular.element(this).scope().handleFile(this, 'csv')">
+    <input type="file" id="jsonInput" style="display:none" accept=".json" onchange="angular.element(this).scope().handleFile(this, 'json')">
+
+    <script>
+        var app = angular.module('pivotApp', []);
+        app.directive('draggableField', function() { return { link: function(scope, el, attrs) { el.attr('draggable', 'true'); el[0].addEventListener('dragstart', function(e) { e.dataTransfer.setData('text', attrs.draggableField); }); } }; });
+        app.directive('dropTarget', function() { return { link: function(scope, el, attrs) { el[0].addEventListener('dragover', function(e) { e.preventDefault(); el.css('background','#f0f7ff'); }); el[0].addEventListener('dragleave', function() { el.css('background','white'); }); el[0].addEventListener('drop', function(e) { e.preventDefault(); el.css('background','white'); var f = e.dataTransfer.getData('text'); scope.$apply(function() { scope.onDrop(f, attrs.dropTarget); }); }); } }; });
+
+        app.controller('PivotController', function($scope, $filter, $timeout) {
+            $scope.rawData = [];
+            $scope.config = { rows: ['Year'], cols: ['Region'], vals: [{field: 'Sales', op: 'Sum'}] };
+            $scope.ui = { showPanel: true, viewMode: 'pivot', chartType: 'bar', search: '', page: 1, pageSize: 25, showBars: true, isLoading: false, loadingMsg: '' };
+            $scope.rawSort = { field: '', rev: false }; $scope.pivotSort = { type: 'dim', idx: 0, rev: false };
+            $scope.columnFilters = {}; $scope.uniqueValues = {}; $scope.expandedNodes = {};
+            var activeChart = null;
+
+            $scope.openFilter = (e, field) => { $scope.activeFilter = field; $scope.filterPos = { top: Math.min(e.clientY, window.innerHeight - 350) + 'px', left: Math.min(e.clientX, window.innerWidth - 250) + 'px' }; e.stopPropagation(); };
+            $scope.closeFilters = () => { $scope.activeFilter = null; };
+
+            $scope.triggerUpload = (type) => document.getElementById(type + 'Input').click();
+            $scope.handleFile = function(element, type) {
+                const file = element.files[0]; if (!file) return;
+                $scope.$apply(() => { $scope.ui.isLoading = true; $scope.ui.loadingMsg = "Processing File..."; });
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    try {
+                        let data = (type === 'json') ? JSON.parse(e.target.result) : fastCsvToJson(e.target.result);
+                        $scope.$apply(() => { $scope.rawData = data; $scope.allFields = Object.keys(data[0] || {}); initMetadata(); $scope.processData(); });
+                    } catch (err) { alert("Import Error: " + err.message); $scope.$apply(() => $scope.ui.isLoading = false); }
+                    element.value = '';
+                };
+                reader.readAsText(file);
+            };
+
+            function fastCsvToJson(csv) {
+                const lines = csv.split(/\r?\n/);
+                
+                // FIXED READING LOGIC: State-machine to handle double quotes and ignore internal commas
+                const parseLine = (text) => {
+                    const result = [];
+                    let cell = '';
+                    let inQuotes = false;
+                    for (let i = 0; i < text.length; i++) {
+                        let char = text[i];
+                        if (char === '"') {
+                            inQuotes = !inQuotes; // Toggle quote state
+                        } else if (char === ',' && !inQuotes) {
+                            result.push(cell); // Delimiter found outside quotes
+                            cell = '';
+                        } else {
+                            cell += char; // Regular character or comma inside quotes
+                        }
+                    }
+                    result.push(cell);
+                    return result;
+                };
+
+                const headers = parseLine(lines[0] || "").map(h => h.trim());
+                const res = [];
+                for(let i=1; i<lines.length; i++) {
+                    if(!lines[i].trim()) continue;
+                    const row = parseLine(lines[i]);
+                    const obj = {};
+                    for(let j=0; j<headers.length; j++) {
+                        let v = row[j] !== undefined ? row[j].trim() : "";
+                        // Keep original logic: convert to Number if possible, otherwise string or blank
+                        obj[headers[j]] = isNaN(v) || v==="" ? (v || "(blank)") : Number(v);
+                    }
+                    res.push(obj);
+                }
+                return res;
+            }
+
+            const initMetadata = () => {
+                $scope.allFields.forEach(f => {
+                    const sample = $scope.rawData.length > 30000 ? $scope.rawData.slice(0, 30000) : $scope.rawData;
+                    $scope.uniqueValues[f] = [...new Set(sample.map(x => x[f] === null || x[f] === "" ? "(blank)" : x[f]))].sort();
+                    $scope.columnFilters[f] = {}; $scope.uniqueValues[f].forEach(v => $scope.columnFilters[f][v] = true);
+                });
+            };
+
+            $scope.generateBigData = function() {
+                $scope.ui.isLoading = true; $scope.ui.loadingMsg = "Generating 5 Million Rows...";
+                $timeout(() => {
+                    const count = 5000000; const regions = ['North','South','East','West', null];
+                    const data = new Array(count);
+                    for(let i=0; i<count; i++) {
+                        data[i] = { Year: 2021+(i%5), Region: regions[i%5], Category: i%3===0?'Tech':(i%3===1?'Food':null), Sales: (i%100)+5, Profit: (i%50)-10 };
+                    }
+                    $scope.rawData = data; $scope.allFields = Object.keys(data[0]); initMetadata(); $scope.processData();
+                }, 100);
+            };
+
+            $scope.processData = function() {
+                if(!$scope.rawData.length) return;
+                $scope.ui.isLoading = true;
+                $timeout(() => {
+                    const { rows, cols, vals } = $scope.config;
+                    let data = []; const search = ($scope.ui.search || '').toLowerCase();
+                    const activeFilters = {}; let hasFilters = false;
+                    $scope.allFields.forEach(f => { if(Object.values($scope.columnFilters[f] || {}).includes(false)) { activeFilters[f] = $scope.columnFilters[f]; hasFilters = true; } });
+
+                    for(let i=0; i<$scope.rawData.length; i++){
+                        const d = $scope.rawData[i];
+                        if(hasFilters) {
+                            let match = true;
+                            for(let f in activeFilters) { let val = d[f] === null || d[f] === "" ? "(blank)" : d[f]; if(activeFilters[f][val] === false) { match = false; break; } }
+                            if(!match) continue;
+                        }
+                        if(search){
+                            let sm = false;
+                            for(let f of $scope.allFields) if(String(d[f]).toLowerCase().includes(search)){ sm = true; break; }
+                            if(!sm) continue;
+                        }
+                        data.push(d);
+                    }
+                    $scope.filteredData = data;
+                    if($scope.ui.viewMode === 'raw' && $scope.rawSort.field) { 
+                        const f = $scope.rawSort.field; const r = $scope.rawSort.rev ? -1 : 1; 
+                        data.sort((a,b) => { let va = a[f], vb = b[f]; if(va === vb) return 0; return (va > vb ? 1 : -1) * r; }); 
+                    }
+
+                    if(!vals.length || $scope.ui.viewMode === 'raw') { $scope.pivot = { ready: false }; $scope.updatePagination(); $scope.ui.isLoading = false; return; }
+
+                    const colHash = {}; const aggMap = {}; let maxVal = 0;
+                    const valIndices = vals.map((v, idx) => ({ field: v.field, op: v.op, idx }));
+                    const gtObj = { _v: {}, _t: Array.from({length: vals.length}, () => ({s:0,c:0,mi:Infinity,ma:-Infinity,p:1,ds:new Set()})) };
+
+                    for(let i=0; i<data.length; i++){
+                        const d = data[i];
+                        const cKey = cols.length ? cols.map(c => d[c] === null || d[c] === "" ? "(blank)" : d[c]).join('|') : 'Total';
+                        if(!colHash[cKey]) colHash[cKey] = cols.length ? cols.map(c => d[c] === null || d[c] === "" ? "(blank)" : d[c]) : ['Summary'];
+                        if(!gtObj._v[cKey]) gtObj._v[cKey] = Array.from({length: vals.length}, () => ({s:0,c:0,mi:Infinity,ma:-Infinity,p:1,ds:new Set()}));
+                        let rKey = rows.length ? "" : "Summary";
+                        for(let j=0; j<(rows.length || 1); j++){
+                            if(rows.length) rKey += (j > 0 ? "|" : "") + (d[rows[j]] === null || d[rows[j]] === "" ? "(blank)" : d[rows[j]]);
+                            if(!aggMap[rKey]) aggMap[rKey] = { _v: {}, _t: Array.from({length: vals.length}, () => ({s:0,c:0,mi:Infinity,ma:-Infinity,p:1,ds:new Set()})) };
+                            if(!aggMap[rKey]._v[cKey]) aggMap[rKey]._v[cKey] = Array.from({length: vals.length}, () => ({s:0,c:0,mi:Infinity,ma:-Infinity,p:1,ds:new Set()}));
+                            for(let vInfo of valIndices){
+                                const val = Number(d[vInfo.field]) || 0; 
+                                const cell = aggMap[rKey]._v[cKey][vInfo.idx]; const rowT = aggMap[rKey]._t[vInfo.idx];
+                                const gtCell = gtObj._v[cKey][vInfo.idx]; const gtRowT = gtObj._t[vInfo.idx];
+                                [cell, rowT, gtCell, gtRowT].forEach(t => { 
+                                    t.s += val; t.c++; if(val < t.mi) t.mi = val; if(val > t.ma) t.ma = val; 
+                                    t.p *= (val || 1); if(vInfo.op === 'Distinct Count') t.ds.add(val);
+                                });
+                            }
+                        }
+                    }
+
+                    const sortedCols = Object.keys(colHash).sort();
+                    const calc = (o, op) => { if(!o || o.c === 0) return 0; switch(op){ case 'Sum': return o.s; case 'Average': return o.s/o.c; case 'Count': return o.c; case 'Min': return o.mi; case 'Max': return o.ma; case 'Product': return o.p; case 'Distinct Count': return o.ds.size; } };
+
+                    $scope.flatPivotRows = [];
+                    const processLvl = (lvl, pId) => {
+                        let keys = Object.keys(aggMap).filter(k => (rows.length === 0) ? true : (lvl===0 ? k.split('|').length===1 : (k.split('|').length===lvl+1 && k.startsWith(pId+'|'))));
+                        keys.sort((a,b) => {
+                            let aV, bV;
+                            if($scope.pivotSort.type === 'dim') { aV = a.split('|')[lvl]; bV = b.split('|')[lvl]; if(!isNaN(aV)) { aV = Number(aV); bV = Number(bV); } }
+                            else if($scope.pivotSort.type === 'val') { const ci = Math.floor($scope.pivotSort.idx / vals.length); const vi = $scope.pivotSort.idx % vals.length; aV = calc(aggMap[a]._v[sortedCols[ci]]?.[vi], vals[vi].op); bV = calc(aggMap[b]._v[sortedCols[ci]]?.[vi], vals[vi].op); }
+                            else { const vi = $scope.pivotSort.idx; aV = calc(aggMap[a]._t[vi], vals[vi].op); bV = calc(aggMap[b]._t[vi], vals[vi].op); }
+                            return ($scope.pivotSort.rev ? (aV < bV ? 1 : -1) : (aV > bV ? 1 : -1));
+                        });
+                        keys.forEach(k => {
+                            const rVals = []; sortedCols.forEach(ck => vals.forEach((v, vi) => { const res = calc(aggMap[k]._v[ck]?.[vi], v.op); if(res > maxVal) maxVal = res; rVals.push(res); }));
+                            const rTotals = vals.map((v, vi) => calc(aggMap[k]._t[vi], v.op));
+                            if($scope.expandedNodes[k] === undefined) $scope.expandedNodes[k] = true;
+                            const h = new Array(rows.length).fill(''); if(rows.length) h[lvl] = k.split('|').pop();
+                            $scope.flatPivotRows.push({ id: k, path: k.split('|'), displayHeaders: h, values: rVals, totals: rTotals, expanded: $scope.expandedNodes[k] });
+                            if(lvl < rows.length-1) processLvl(lvl+1, k);
+                        });
+                    };
+                    processLvl(0, "");
+
+                    const headerRows = []; 
+                    cols.forEach((field, lvl) => {
+                        const row = []; let last = null, span = 0;
+                        sortedCols.forEach(ck => { 
+                            const val = ck.split('|')[lvl]; if(val !== last) { if(last !== null) row.push({ label: last, span: span * vals.length, field }); last = val; span = 1; } else span++; 
+                        });
+                        if(last !== null) row.push({ label: last, span: span * vals.length, field });
+                        headerRows.push(row);
+                    });
+
+                    const subHeaders = []; sortedCols.forEach(ck => vals.forEach(v => subHeaders.push(v.field)));
+                    const gtVals = []; sortedCols.forEach(ck => vals.forEach((v, vi) => gtVals.push(calc(gtObj._v[ck]?.[vi], v.op))));
+                    const gtTots = vals.map((v, vi) => calc(gtObj._t[vi], v.op));
+
+                    $scope.pivot = { ready: true, headers: headerRows, subHeaders, colKeys: sortedCols, maxVal, grandTotal: { values: gtVals, totals: gtTots } };
+                    $scope.updatePagination(); if($scope.ui.viewMode === 'chart') $scope.updateChart(); $scope.ui.isLoading = false;
+                }, 50);
+            };
+
+            $scope.updateChart = function() {
+                const canvas = document.getElementById('mainCanvas'); if (!canvas) return;
+                const rowsToChart = $scope.flatPivotRows.filter(r => r.path.length === ($scope.config.rows.length || 1));
+                const labels = rowsToChart.map(r => r.path.join('/') || 'Total');
+                const dataPoints = rowsToChart.map(r => r.totals[0]);
+                if (activeChart) activeChart.destroy();
+                activeChart = new Chart(canvas, { type: $scope.ui.chartType.replace('horizontalBar', 'bar'), data: { labels, datasets: [{ label: $scope.config.vals[0]?.field, data: dataPoints, backgroundColor: 'rgba(37, 99, 235, 0.6)' }] }, options: { indexAxis: $scope.ui.chartType === 'horizontalBar' ? 'y' : 'x', responsive: true, maintainAspectRatio: false } });
+            };
+
+            $scope.getBarWidth = (v, idx) => $scope.ui.showBars ? ((v / $scope.pivot.maxVal) * 100) + '%' : '0%';
+            $scope.sortByRaw = (f) => { if($scope.rawSort.field === f) $scope.rawSort.rev = !$scope.rawSort.rev; else { $scope.rawSort.field = f; $scope.rawSort.rev = false; } $scope.processData(); };
+            $scope.sortByPivot = (t, i) => { if($scope.pivotSort.type===t && $scope.pivotSort.idx===i) $scope.pivotSort.rev = !$scope.pivotSort.rev; else { $scope.pivotSort.type=t; $scope.pivotSort.idx=i; $scope.pivotSort.rev=false; } $scope.processData(); };
+            
+            $scope.updatePagination = () => {
+                const src = ($scope.ui.viewMode==='pivot') ? ($scope.flatPivotRows || []).filter(r => { for(let i=0; i < r.path.length-1; i++) if($scope.expandedNodes[r.path.slice(0,i+1).join('|')] === false) return false; return true; }) : ($scope.filteredData || []);
+                $scope.totalItemsCount = src.length; $scope.totalPages = Math.ceil(src.length / ($scope.ui.pageSize || 1)) || 1; $scope.setPage($scope.ui.page);
+            };
+            $scope.setPage = (p) => {
+                const src = ($scope.ui.viewMode==='pivot') ? $scope.flatPivotRows.filter(r => { for(let i=0; i < r.path.length-1; i++) if($scope.expandedNodes[r.path.slice(0,i+1).join('|')] === false) return false; return true; }) : $scope.filteredData;
+                $scope.ui.page = Math.max(1, Math.min(p, $scope.totalPages || 1));
+                const start = ($scope.ui.page - 1) * $scope.ui.pageSize; $scope.pagedRows = src.slice(start, start + $scope.ui.pageSize);
+            };
+            $scope.onDrop = (f, t) => { if(t==='vals') $scope.config.vals.push({field: f, op: 'Sum'}); else if($scope.config[t].indexOf(f)===-1) $scope.config[t].push(f); $scope.processData(); };
+            $scope.removeField = (a, i) => { $scope.config[a].splice(i,1); $scope.processData(); };
+            $scope.setViewMode = (m) => { $scope.ui.viewMode = m; $scope.ui.page = 1; if(m === 'chart') $timeout($scope.updateChart, 50); $scope.updatePagination(); };
+            $scope.toggleExpand = (r) => { r.expanded = !r.expanded; $scope.expandedNodes[r.id] = r.expanded; $scope.updatePagination(); };
+            $scope.setAllFilters = (f, s) => { for(let k in $scope.columnFilters[f]) $scope.columnFilters[f][k] = s; $scope.processData(); };
+            $scope.exportCSV = function() {
+                let csv = [$scope.config.rows.concat($scope.pivot.subHeaders).concat($scope.config.vals.map(v => 'GT: ' + v.field)).join(',')];
+                $scope.flatPivotRows.forEach(r => csv.push(r.path.concat(r.values).concat(r.totals).join(',')));
+                csv.push(['GRAND TOTAL'].concat(new Array(($scope.config.rows.length || 1)-1).fill('')).concat($scope.pivot.grandTotal.values).concat($scope.pivot.grandTotal.totals).join(','));
+                const blob = new Blob([csv.join('\n')], { type: 'text/csv' }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "pivot.csv"; link.click();
+            };
+            $scope.generateBigData();
+        });
+    </script>
+</body>
+</html>
